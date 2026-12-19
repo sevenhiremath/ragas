@@ -70,6 +70,45 @@ def test_loader_batch():
     assert all(sum([item["metric_output"] for item in batch]) == 1 for batch in batches)
 
 
+def test_stratified_batches_non_divisible_drop_last_false():
+    annotated_samples = [create_sample_annotation(1) for _ in range(5)] + [
+        create_sample_annotation(0) for _ in range(5)
+    ]
+    dataset = SingleMetricAnnotation(name="metric", samples=annotated_samples)
+    batches = dataset.stratified_batches(
+        batch_size=3, stratify_key="metric_output", drop_last_batch=False
+    )
+    assert len(batches) == 4
+    assert all(len(batch) <= 3 for batch in batches)
+    flattened = [item for batch in batches for item in batch]
+    assert len(flattened) == 10
+    assert {id(item) for item in flattened} == {id(item) for item in annotated_samples}
+
+
+def test_stratified_batches_non_divisible_drop_last_true():
+    annotated_samples = [create_sample_annotation(1) for _ in range(5)] + [
+        create_sample_annotation(0) for _ in range(5)
+    ]
+    dataset = SingleMetricAnnotation(name="metric", samples=annotated_samples)
+    batches = dataset.stratified_batches(
+        batch_size=3, stratify_key="metric_output", drop_last_batch=True
+    )
+    assert len(batches) == 3
+    assert all(len(batch) == 3 for batch in batches)
+    flattened = [item for batch in batches for item in batch]
+    assert len(flattened) == 9
+    assert len({id(item) for item in flattened}) == 9
+
+
+@pytest.mark.parametrize("drop_last_batch", [False, True])
+def test_stratified_batches_empty_dataset(drop_last_batch):
+    dataset = SingleMetricAnnotation(name="metric", samples=[])
+    batches = dataset.stratified_batches(
+        batch_size=3, stratify_key="metric_output", drop_last_batch=drop_last_batch
+    )
+    assert batches == []
+
+
 @pytest.mark.parametrize("eval_sample", samples)
 def test_evaluation_dataset(eval_sample):
     dataset = EvaluationDataset(samples=[eval_sample, eval_sample])

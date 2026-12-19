@@ -777,6 +777,10 @@ class SingleMetricAnnotation(BaseModel):
         Returns:
             List[List[SampleAnnotation]]: A list of stratified batches, each batch being a list of SampleAnnotation objects.
         """
+        total_samples = len(self.samples)
+        if total_samples == 0 or batch_size <= 0:
+            return []
+
         # Group samples based on the stratification key
         class_groups = defaultdict(list)
         for sample in self.samples:
@@ -786,14 +790,19 @@ class SingleMetricAnnotation(BaseModel):
         # Shuffle each class group for randomness
         for group in class_groups.values():
             random.shuffle(group)
+        original_class_groups = {
+            cls: list(samples) for cls, samples in class_groups.items()
+        }
 
         # Determine the number of batches required
-        total_samples = len(self.samples)
         num_batches = (
-            np.ceil(total_samples / batch_size).astype(int)
+            total_samples // batch_size
             if drop_last_batch
-            else np.floor(total_samples / batch_size).astype(int)
+            else (total_samples + batch_size - 1) // batch_size
         )
+        if num_batches == 0:
+            return []
+
         samples_per_class_per_batch = {
             cls: max(1, len(samples) // num_batches)
             for cls, samples in class_groups.items()
@@ -801,7 +810,7 @@ class SingleMetricAnnotation(BaseModel):
 
         # Create stratified batches
         all_batches = []
-        while len(all_batches) < num_batches:
+        for _ in range(num_batches):
             batch = []
             for cls, samples in list(class_groups.items()):
                 # Determine the number of samples to take from this class
@@ -814,9 +823,34 @@ class SingleMetricAnnotation(BaseModel):
                     # Add samples from the current class
                     batch.extend(samples[:count])
                     class_groups[cls] = samples[count:]  # Remove used samples
-                elif replace and len(batch) < batch_size:
+                elif replace and len(batch) < batch_size and original_class_groups[cls]:
                     # Reuse samples if `replace` is True
-                    batch.extend(random.choices(samples, k=batch_size - len(batch)))
+                    batch.extend(
+                        random.choices(
+                            original_class_groups[cls], k=batch_size - len(batch)
+                        )
+                    )
+
+            # Fill any remaining slots in this batch from the largest remaining class groups
+            while len(batch) < batch_size:
+                non_empty = [
+                    cls for cls, samples in class_groups.items() if len(samples) > 0
+                ]
+                if not non_empty:
+                    if replace:
+                        all_orig = [
+                            s for group in original_class_groups.values() for s in group
+                        ]
+                        if all_orig:
+                            batch.extend(
+                                random.choices(all_orig, k=batch_size - len(batch))
+                            )
+                    break
+                best_cls = max(non_empty, key=lambda c: len(class_groups[c]))
+                batch.append(class_groups[best_cls].pop(0))
+
+            if not batch:
+                break
 
             # Shuffle the batch to mix classes
             random.shuffle(batch)
